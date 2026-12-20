@@ -102,13 +102,17 @@ fn to_rgb8(pixels: Vec<u8>, colorspace: ColorSpace) -> Result<Vec<u8>, String> {
         ColorSpace::RGB => pixels,
         // Photos don't have transparency; drop alpha if present
         ColorSpace::RGBA => pixels
-            .chunks_exact(4)
-            .flat_map(|p| [p[0], p[1], p[2]])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b, _]| [r, g, b])
             .collect(),
         ColorSpace::Luma => pixels.iter().flat_map(|&l| [l, l, l]).collect(),
         ColorSpace::LumaA => pixels
-            .chunks_exact(2)
-            .flat_map(|p| [p[0], p[0], p[0]])
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|&[l, _]| [l, l, l])
             .collect(),
         other => return Err(format!("unsupported colour space {other:?}")),
     })
@@ -147,4 +151,21 @@ pub fn tiff_block(data: &[u8]) -> Option<Vec<u8>> {
         .windows(4)
         .position(|w| w == b"II*\0" || w == b"MM\0*")?;
     Some(data[start..].to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_every_colour_space_to_rgb() {
+        let rgba = vec![1, 2, 3, 255, 4, 5, 6, 0];
+        assert_eq!(to_rgb8(rgba, ColorSpace::RGBA).unwrap(), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(
+            to_rgb8(vec![7, 200, 8, 100], ColorSpace::LumaA).unwrap(),
+            [7, 7, 7, 8, 8, 8]
+        );
+        assert_eq!(to_rgb8(vec![9], ColorSpace::Luma).unwrap(), [9, 9, 9]);
+        assert_eq!(to_rgb8(vec![1, 2, 3], ColorSpace::RGB).unwrap(), [1, 2, 3]);
+    }
 }
