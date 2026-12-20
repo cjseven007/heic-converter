@@ -9,9 +9,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Fixed decode.rs issue
+
 ## [0.2.0] - 2026-12-20
 
 ### Added
+
 - Convert iPhone HEIC photos to JPEG, PNG or WebP, with quality, "under a file size" and
   maximum dimension options, Display P3 to sRGB colour, and GPS/metadata removal.
 - Convert MOV videos to MP4: "Fast" (lossless) or "Compatible" (H.264, HDR to SDR).
