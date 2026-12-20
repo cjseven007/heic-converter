@@ -1,0 +1,55 @@
+# Checks every push to main and every pull request: TypeScript build, Rust formatting,
+# lints and tests. (Release builds are in release.yml.)
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - run: npm ci
+
+      - name: Frontend type-check and build
+        run: npm run build
+
+      # Tauri's build checks that the bundled programs exist
+      - name: Download FFmpeg
+        run: npm run fetch-ffmpeg
+
+      - name: Rust formatting
+        working-directory: src-tauri
+        run: cargo fmt --check
+
+      - name: Rust lints
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      # Tests that need real HEIC photos skip themselves (tests/fixtures isn't committed)
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test --release

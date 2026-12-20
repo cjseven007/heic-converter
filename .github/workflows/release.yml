@@ -1,0 +1,122 @@
+# Builds the installers and publishes a GitHub release when a version tag is pushed.
+# Make a tag with `npm run release -- patch|minor|major` (see README > Releasing).
+#
+# Flow: create a *draft* release -> build Windows + Linux in parallel and upload the
+# installers, updater files and latest.json -> publish the release only if every build
+# succeeded. Installed apps read latest.json from the latest published release, so
+# users are never offered a half-finished release.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # actions/checkout doesn't fetch annotated tag messages, which hold our notes
+      - name: Read release notes from the tag
+        id: notes
+        run: |
+          git fetch --force --tags origin
+          {
+            echo 'body<<END_OF_NOTES'
+            git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME"
+            echo 'END_OF_NOTES'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create draft release
+        id: create
+        uses: actions/github-script@v7
+        env:
+          NOTES: ${{ steps.notes.outputs.body }}
+        with:
+          script: |
+            const tag = context.ref.replace("refs/tags/", "");
+            const { data } = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              name: `HEIC Converter ${tag}`,
+              // Our changelog notes first; GitHub appends a list of merged PRs/contributors
+              body: process.env.NOTES,
+              generate_release_notes: true,
+              draft: true,
+              prerelease: tag.includes("-"), // e.g. v1.0.0-beta.1
+            });
+            return data.id;
+
+  build:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+          - platform: ubuntu-24.04
+          # macOS is left out until there's a static macOS FFmpeg to bundle
+          # (see README > "macOS builds").
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install Linux build dependencies
+        if: startsWith(matrix.platform, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - run: npm ci
+
+      - name: Download FFmpeg to bundle
+        run: npm run fetch-ffmpeg
+
+      - name: Build and upload
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update files so the app can verify downloads (README > Releasing)
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+
+  publish-release:
+    needs: [create-release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        with:
+          script: |
+            const tag = context.ref.replace("refs/tags/", "");
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: Number(process.env.RELEASE_ID),
+              draft: false,
+              // Pre-releases don't become "latest", so the updater won't offer them
+              make_latest: tag.includes("-") ? "false" : "true",
+            });
