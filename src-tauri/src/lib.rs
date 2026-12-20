@@ -964,6 +964,18 @@ pub fn run() {
             std::thread::spawn(move || responder.respond(media_response(&app, &request)));
         })
         .setup(|app| {
+            // Auto-update from GitHub Releases (see README "Releasing") + restart afterwards
+            #[cfg(desktop)]
+            {
+                // Never let a misconfigured updater (e.g. placeholder public key) stop the app
+                if let Err(e) = app
+                    .handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())
+                {
+                    log::warn!("updater disabled: {e}");
+                }
+                app.handle().plugin(tauri_plugin_process::init())?;
+            }
             let cache_dir = app.path().app_cache_dir()?.join("previews");
             app.manage(AppState::new(cache_dir));
             if cfg!(debug_assertions) {
