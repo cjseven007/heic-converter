@@ -25,3 +25,5 @@ dist-ssr
 
 src-tauri/binaries/*
 !src-tauri/binaries/.gitkeep
+
+*.key
